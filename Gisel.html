@@ -1,0 +1,637 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+<title>Gisel's Metro Map</title>
+<meta name="description" content="Fastest subway route across NYC — which train, which direction, where to get off, and the fare." />
+
+<!-- PWA / home-screen -->
+<link rel="manifest" href="manifest.webmanifest" />
+<meta name="theme-color" content="#0B0F14" />
+<link rel="apple-touch-icon" href="apple-touch-icon.png" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Metro Map" />
+
+<style>
+  :root{
+    --bg:#0B0F14; --ink:#0d1b2a; --muted:#5b6b7b; --line:#e6e9ee;
+    --card:#ffffff; --accent:#0a84ff; --accent-ink:#fff;
+    --green:#1aa64b; --warn:#b8860b; --red:#d23b3b;
+    --sheet-radius:22px;
+    --safe-top:env(safe-area-inset-top,0px);
+    --safe-bottom:env(safe-area-inset-bottom,0px);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{height:100%;margin:0;}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    color:var(--ink); background:#dfe4ea; overflow:hidden;
+    -webkit-font-smoothing:antialiased;
+  }
+  #map{position:fixed; inset:0; height:55vh; width:100%;}
+  /* dim the map a touch behind the sheet */
+  #map::after{content:"";}
+
+  /* Floating title */
+  .topbar{
+    position:fixed; top:0; left:0; right:0; z-index:5;
+    padding:calc(var(--safe-top) + 12px) 18px 12px;
+    display:flex; align-items:center; gap:10px;
+    background:linear-gradient(#0b0f14e6,#0b0f1400);
+    color:#fff; pointer-events:none;
+  }
+  .topbar .bullet{width:30px;height:30px;flex:0 0 30px;}
+  .topbar h1{font-size:18px; font-weight:700; margin:0; letter-spacing:.2px;}
+  .topbar small{display:block; font-weight:500; opacity:.7; font-size:11px; margin-top:1px;}
+
+  /* Bottom sheet */
+  .sheet{
+    position:fixed; left:0; right:0; bottom:0; z-index:10;
+    background:var(--card); border-radius:var(--sheet-radius) var(--sheet-radius) 0 0;
+    box-shadow:0 -10px 40px rgba(0,0,0,.18);
+    max-height:88vh; display:flex; flex-direction:column;
+    padding-bottom:var(--safe-bottom);
+    transition:transform .25s ease;
+  }
+  .grip{width:38px;height:5px;border-radius:3px;background:#d3d8df;margin:9px auto 4px;flex:0 0 auto;}
+  .sheet-scroll{overflow-y:auto; padding:6px 16px 18px; -webkit-overflow-scrolling:touch;}
+
+  .field{
+    display:flex; align-items:center; gap:10px;
+    background:#f3f5f8; border:1px solid transparent; border-radius:14px;
+    padding:12px 14px; margin:8px 0;
+  }
+  .field.focus{border-color:var(--accent); background:#fff;}
+  .dot{width:11px;height:11px;border-radius:50%;flex:0 0 11px;}
+  .dot.from{background:#34c759;}
+  .dot.to{background:var(--red);}
+  .field input{
+    border:0; background:transparent; font-size:16px; flex:1; outline:none; color:var(--ink);
+    min-width:0;
+  }
+  .field .mini{font-size:12px;color:var(--muted);background:#fff;border:1px solid var(--line);
+    padding:6px 10px;border-radius:10px;cursor:pointer;font-weight:600;}
+  .field .clearx{color:var(--muted);font-size:18px;cursor:pointer;padding:2px 4px;}
+
+  .seg{display:flex;gap:6px;margin:10px 0 4px;}
+  .seg button{
+    flex:1;border:1px solid var(--line);background:#fff;color:var(--muted);
+    padding:9px 6px;border-radius:11px;font-size:12.5px;font-weight:600;cursor:pointer;
+  }
+  .seg button.on{background:var(--ink);color:#fff;border-color:var(--ink);}
+
+  .go{
+    width:100%;border:0;border-radius:14px;background:var(--accent);color:var(--accent-ink);
+    font-size:16.5px;font-weight:700;padding:15px;margin-top:10px;cursor:pointer;
+  }
+  .go:disabled{opacity:.5;}
+
+  .hint{font-size:12.5px;color:var(--muted);line-height:1.45;margin:12px 2px 2px;}
+  .hint b{color:var(--ink);}
+
+  .msg{margin:12px 0;padding:13px 14px;border-radius:13px;font-size:14px;line-height:1.45;}
+  .msg.err{background:#fdecec;color:#a12b2b;}
+  .msg.info{background:#eef4ff;color:#23508f;}
+
+  /* route option cards */
+  .opt{
+    border:1px solid var(--line); border-radius:16px; padding:14px; margin:10px 0;
+    cursor:pointer; transition:.15s; background:#fff;
+  }
+  .opt.sel{border-color:var(--accent); box-shadow:0 6px 18px rgba(10,132,255,.12);}
+  .opt-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:9px;}
+  .opt-time{font-size:21px;font-weight:800;}
+  .opt-arrive{font-size:12.5px;color:var(--muted);}
+  .opt-fare{font-size:13px;font-weight:700;color:var(--green);}
+  .opt-line{display:flex;align-items:center;flex-wrap:wrap;gap:6px;}
+  .chev{color:#9aa6b2;font-size:13px;}
+
+  /* mode bullets */
+  .bul{
+    display:inline-flex;align-items:center;justify-content:center;
+    min-width:24px;height:24px;border-radius:50%;font-size:13px;font-weight:800;
+    color:#fff;padding:0 6px;line-height:1;
+  }
+  .bul.walk{background:#e7ebf0;color:#445; border-radius:8px;}
+  .arrow{color:#9aa6b2;font-size:12px;}
+
+  /* detailed steps */
+  .steps{margin-top:6px;}
+  .step{display:flex;gap:12px;padding:11px 2px;border-top:1px solid #f0f2f5;}
+  .step:first-child{border-top:0;}
+  .step .ic{flex:0 0 30px;display:flex;flex-direction:column;align-items:center;}
+  .step .body{flex:1;min-width:0;}
+  .step .ttl{font-size:15px;font-weight:700;line-height:1.3;}
+  .step .sub{font-size:13px;color:var(--muted);margin-top:3px;line-height:1.45;}
+  .dirtag{display:inline-block;background:#fff3d6;color:#8a6400;font-weight:700;
+    font-size:12px;padding:3px 8px;border-radius:8px;margin-top:6px;}
+  .stopword{font-weight:700;color:var(--ink);}
+
+  .summary{display:flex;justify-content:space-between;align-items:center;
+    margin:14px 0 4px;padding:13px 14px;background:#f3f5f8;border-radius:14px;}
+  .summary .big{font-size:20px;font-weight:800;}
+  .summary .lbl{font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.4px;}
+  .fareNote{font-size:12px;color:var(--muted);margin:8px 2px 0;line-height:1.45;}
+
+  /* picker modal */
+  .scrim{position:fixed;inset:0;background:#0007;z-index:50;display:none;
+    align-items:flex-end;}
+  .scrim.show{display:flex;}
+  .picker{background:#fff;width:100%;border-radius:20px 20px 0 0;max-height:75vh;
+    display:flex;flex-direction:column;padding-bottom:var(--safe-bottom);}
+  .picker h3{margin:0;padding:18px 18px 6px;font-size:17px;}
+  .picker p{margin:0;padding:0 18px 8px;color:var(--muted);font-size:13px;}
+  .picker .list{overflow-y:auto;}
+  .pick{padding:14px 18px;border-top:1px solid #f0f2f5;cursor:pointer;}
+  .pick .nm{font-size:15.5px;font-weight:600;}
+  .pick .ad{font-size:13px;color:var(--muted);margin-top:2px;}
+  .picker .cancel{padding:15px;text-align:center;color:var(--accent);font-weight:700;cursor:pointer;}
+
+  .spinner{display:inline-block;width:18px;height:18px;border:3px solid #ffffff66;
+    border-top-color:#fff;border-radius:50%;animation:sp .8s linear infinite;vertical-align:-4px;}
+  @keyframes sp{to{transform:rotate(360deg);}}
+  .center{text-align:center;color:var(--muted);padding:24px 8px;font-size:14px;}
+</style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<div class="topbar">
+  <svg class="bullet" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="46" fill="#6CBE45"/><text x="50" y="68" font-size="58" font-weight="800" text-anchor="middle" fill="#fff" font-family="Arial">G</text></svg>
+  <div><h1>Gisel's Metro Map</h1><small>Fastest way across NYC by subway</small></div>
+</div>
+
+<div class="sheet" id="sheet">
+  <div class="grip"></div>
+  <div class="sheet-scroll">
+
+    <div class="field" id="fromField">
+      <span class="dot from"></span>
+      <input id="fromInput" type="text" value="Current location" readonly />
+      <span class="mini" id="changeFrom">Change</span>
+    </div>
+
+    <div class="field" id="toField">
+      <span class="dot to"></span>
+      <input id="toInput" type="text" placeholder="Where to? (place, address, station…)" autocomplete="off" enterkeyhint="search" />
+      <span class="clearx" id="clearTo" style="display:none">&times;</span>
+    </div>
+
+    <div class="seg" id="prefSeg">
+      <button data-pref="FASTEST" class="on">Fastest</button>
+      <button data-pref="FEWER_TRANSFERS">Fewer transfers</button>
+      <button data-pref="LESS_WALKING">Less walking</button>
+    </div>
+
+    <button class="go" id="goBtn">Find the fastest subway</button>
+
+    <div id="results"></div>
+
+    <div class="hint" id="bootHint">
+      <b>How to read it:</b> NYC subway platforms are marked by <b>direction</b> (Uptown / Downtown) and the train's <b>final stop</b> — not track numbers. So each leg tells you the line, which direction to board, how many stops, and where to get off.
+    </div>
+  </div>
+</div>
+
+<!-- place disambiguation picker -->
+<div class="scrim" id="scrim">
+  <div class="picker">
+    <h3 id="pickTitle">Pick a place</h3>
+    <p id="pickSub">We found a few matches — which one?</p>
+    <div class="list" id="pickList"></div>
+    <div class="cancel" id="pickCancel">Cancel</div>
+  </div>
+</div>
+
+<script>
+/* =========================================================================
+   STEP 1 — PASTE YOUR GOOGLE MAPS API KEY BELOW (between the quotes).
+   Free to create; at your usage it stays in Google's free tier.
+   Setup steps are in README.md.
+   ========================================================================= */
+const GOOGLE_MAPS_API_KEY = "AIzaSyAQvE3gX42ONOe4CBo56BAW2O1Bo2pSiRA";
+
+/* NYC center + bias box (covers all 5 boroughs + close NJ/Westchester) */
+const NYC = { lat: 40.7128, lng: -73.9960 };
+const NYC_RADIUS_M = 35000;
+
+const FARE_BASE = 3.00;          // OMNY base fare, NYC subway/local bus (2026)
+const WEEKLY_CAP = 35;           // free after 12 paid rides in 7 days (2026)
+
+let map, directionsService, directionsRenderer, placesReady = false;
+let originLatLng = null;         // {lat,lng} resolved start
+let originLabel = "Current location";
+let destination = null;          // { name, address, latLng }
+let routePref = "FASTEST";
+let lastResult = null;
+
+/* ---------- boot Google Maps (modern loader) ---------- */
+(g=>{var h,a,k,p="The Google Maps JavaScript API",c="google",l="importLibrary",q="__ib__",m=document,b=window;b=b[c]||(b[c]={});var d=b.maps||(b.maps={}),r=new Set,e=new URLSearchParams,u=()=>h||(h=new Promise(async(f,n)=>{await(a=m.createElement("script"));e.set("libraries",[...r]+"");for(k in g)e.set(k.replace(/[A-Z]/g,t=>"_"+t[0].toLowerCase()),g[k]);e.set("callback",c+".maps."+q);a.src=`https://maps.${c}apis.com/maps/api/js?`+e;d[q]=f;a.onerror=()=>h=n(Error(p+" could not load."));m.head.append(a)}));d[l]?console.warn(p+" only loads once. Ignoring:",g):d[l]=(f,...n)=>r.add(f)&&u().then(()=>d[l](f,...n))})({ key: GOOGLE_MAPS_API_KEY, v: "weekly" });
+
+async function init(){
+  if (GOOGLE_MAPS_API_KEY === "PASTE_YOUR_KEY_HERE"){
+    showMsg("err", "Add your Google Maps API key in index.html (the line near the top that says PASTE_YOUR_KEY_HERE), then reload. See README.md for the 3-minute setup.");
+    return;
+  }
+  try{
+    const { Map } = await google.maps.importLibrary("maps");
+    await google.maps.importLibrary("routes");
+    await google.maps.importLibrary("places");
+    placesReady = true;
+
+    map = new Map(document.getElementById("map"), {
+      center: NYC, zoom: 12, disableDefaultUI: true, gestureHandling: "greedy",
+      clickableIcons: false, mapTypeControl:false, keyboardShortcuts:false,
+      styles: MAP_STYLE
+    });
+    directionsService = new google.maps.DirectionsService();
+    directionsRenderer = new google.maps.DirectionsRenderer({
+      map, suppressInfoWindows:true, preserveViewport:false,
+      polylineOptions:{ strokeColor:"#0a84ff", strokeWeight:5, strokeOpacity:.9 }
+    });
+
+    locateUser();
+  }catch(err){
+    showMsg("err","Couldn't load Google Maps. Check that your API key is valid and that <b>Maps JavaScript API</b> + <b>Places API (New)</b> are enabled. ("+(err.message||err)+")");
+  }
+}
+
+/* ---------- geolocation ---------- */
+function locateUser(){
+  if(!navigator.geolocation){ originLabel="Set a starting point"; document.getElementById("fromInput").value=originLabel; return; }
+  navigator.geolocation.getCurrentPosition(
+    pos=>{
+      originLatLng = { lat:pos.coords.latitude, lng:pos.coords.longitude };
+      originLabel = "Current location";
+      document.getElementById("fromInput").value = originLabel;
+      map.setCenter(originLatLng); map.setZoom(14);
+      new google.maps.Marker({ position:originLatLng, map,
+        icon:{ path:google.maps.SymbolPath.CIRCLE, scale:7, fillColor:"#34c759",
+               fillOpacity:1, strokeColor:"#fff", strokeWeight:3 } });
+    },
+    ()=>{
+      originLatLng=null; originLabel="Tap “Change” to set a start";
+      document.getElementById("fromInput").value="";
+      document.getElementById("fromInput").placeholder="Set a starting point";
+      showMsg("info","Location is off, so I can't use your current spot. Tap <b>Change</b> next to the green dot to set where you're starting from.");
+    },
+    { enableHighAccuracy:true, timeout:10000, maximumAge:60000 }
+  );
+}
+
+/* ---------- place search + disambiguation (new Places API) ---------- */
+async function searchPlaces(query){
+  const { Place } = google.maps.places;
+  const center = originLatLng || NYC;
+  const req = {
+    textQuery: query,
+    fields: ["displayName","formattedAddress","location"],
+    locationBias: { center, radius: NYC_RADIUS_M },
+    maxResultCount: 8,
+    language: "en", region: "us"
+  };
+  const { places } = await Place.searchByText(req);
+  return places || [];
+}
+
+function openPicker(places, onPick){
+  const list = document.getElementById("pickList");
+  list.innerHTML = "";
+  places.forEach(pl=>{
+    const div = document.createElement("div");
+    div.className = "pick";
+    div.innerHTML = `<div class="nm"></div><div class="ad"></div>`;
+    div.querySelector(".nm").textContent = pl.displayName || "Unnamed place";
+    div.querySelector(".ad").textContent = pl.formattedAddress || "";
+    div.onclick = ()=>{ closePicker(); onPick(pl); };
+    list.appendChild(div);
+  });
+  document.getElementById("scrim").classList.add("show");
+}
+function closePicker(){ document.getElementById("scrim").classList.remove("show"); }
+document.getElementById("pickCancel").onclick = closePicker;
+document.getElementById("scrim").onclick = e=>{ if(e.target.id==="scrim") closePicker(); };
+
+/* ---------- main actions ---------- */
+async function onGo(){
+  const q = document.getElementById("toInput").value.trim();
+  clearResults();
+  if(!q){ showMsg("info","Type where you want to go first."); return; }
+  if(!originLatLng){ showMsg("info","Set your starting point first — tap <b>Change</b> next to the green dot."); return; }
+
+  setBusy(true);
+  try{
+    const places = await searchPlaces(q);
+    if(places.length === 0){
+      setBusy(false);
+      showMsg("err",`Couldn't find “${escapeHtml(q)}” anywhere near NYC. Try a more specific name or a full address.`);
+      return;
+    }
+    if(places.length === 1){
+      setBusy(false);
+      chooseDestination(places[0]);
+    }else{
+      setBusy(false);
+      document.getElementById("pickSub").textContent =
+        `“${q}” matches a few spots — pick the right one:`;
+      openPicker(places, chooseDestination);
+    }
+  }catch(err){
+    setBusy(false);
+    showMsg("err","Search failed: "+(err.message||err));
+  }
+}
+
+function chooseDestination(pl){
+  destination = {
+    name: pl.displayName || "Destination",
+    address: pl.formattedAddress || "",
+    latLng: { lat: pl.location.lat(), lng: pl.location.lng() }
+  };
+  document.getElementById("toInput").value = destination.name;
+  document.getElementById("clearTo").style.display = "inline";
+  computeRoute();
+}
+
+async function changeOrigin(){
+  const q = prompt("Start from where? (place or address)");
+  if(!q) return;
+  setBusy(true);
+  try{
+    const places = await searchPlaces(q);
+    setBusy(false);
+    if(places.length===0){ showMsg("err",`Couldn't find “${escapeHtml(q)}”.`); return; }
+    const apply = pl=>{
+      originLatLng = { lat:pl.location.lat(), lng:pl.location.lng() };
+      originLabel = pl.displayName || q;
+      document.getElementById("fromInput").value = originLabel;
+      map.setCenter(originLatLng);
+    };
+    if(places.length===1) apply(places[0]);
+    else { document.getElementById("pickSub").textContent="Pick your starting point:"; openPicker(places, apply); }
+  }catch(err){ setBusy(false); showMsg("err","Search failed: "+(err.message||err)); }
+}
+
+/* ---------- routing ---------- */
+function prefEnum(){
+  if(routePref==="FEWER_TRANSFERS") return google.maps.TransitRoutePreference.FEWER_TRANSFERS;
+  if(routePref==="LESS_WALKING") return google.maps.TransitRoutePreference.LESS_WALKING;
+  return undefined; // FASTEST = no preference; Google sorts by arrival time
+}
+
+function computeRoute(){
+  if(!destination || !originLatLng) return;
+  clearResults();
+  setBusy(true);
+
+  const transitOptions = { departureTime:new Date(), modes:[
+    google.maps.TransitMode.SUBWAY, google.maps.TransitMode.BUS, google.maps.TransitMode.TRAIN
+  ]};
+  const pref = prefEnum();
+  if(pref) transitOptions.routingPreference = pref;
+
+  directionsService.route({
+    origin: originLatLng,
+    destination: destination.latLng,
+    travelMode: google.maps.TravelMode.TRANSIT,
+    transitOptions,
+    provideRouteAlternatives: true
+  }, (res, status)=>{
+    setBusy(false);
+    if(status === "OK"){ lastResult = res; renderRoutes(res); }
+    else if(status === "ZERO_RESULTS"){
+      showMsg("info",`No transit route to <b>${escapeHtml(destination.name)}</b> right now (it may be too close to need the subway, or out of MTA range). Try a walking app for short hops.`);
+    }
+    else { showMsg("err","Routing error: "+status); }
+  });
+}
+
+/* ---------- rendering ---------- */
+function renderRoutes(res){
+  const box = document.getElementById("results");
+  box.innerHTML = "";
+
+  const head = document.createElement("div");
+  head.style.cssText="margin:6px 2px 2px;font-size:13px;color:var(--muted);";
+  head.innerHTML = `Routes to <b>${escapeHtml(destination.name)}</b>${destination.address?` · ${escapeHtml(destination.address)}`:""}`;
+  box.appendChild(head);
+
+  res.routes.forEach((route, idx)=>{
+    const leg = route.legs[0];
+    const opt = document.createElement("div");
+    opt.className = "opt" + (idx===0 ? " sel" : "");
+    opt.innerHTML = `
+      <div class="opt-head">
+        <div class="opt-time">${leg.duration.text}</div>
+        <div style="text-align:right">
+          <div class="opt-arrive">${leg.arrival_time ? "arrive "+leg.arrival_time.text : ""}</div>
+          <div class="opt-fare">${fareLabel(leg)}</div>
+        </div>
+      </div>
+      <div class="opt-line">${overviewBullets(leg)}</div>`;
+    const detail = document.createElement("div");
+    detail.style.display = idx===0 ? "block" : "none";
+    detail.appendChild(buildDetail(leg));
+    opt.appendChild(detail);
+
+    opt.onclick = ()=>{
+      [...box.querySelectorAll(".opt")].forEach((o,i)=>{
+        o.classList.toggle("sel", i===idx);
+        o.lastChild.style.display = (i===idx) ? "block" : "none";
+      });
+      directionsRenderer.setRouteIndex(idx);
+    };
+    box.appendChild(opt);
+  });
+
+  directionsRenderer.setDirections(res);
+  directionsRenderer.setRouteIndex(0);
+}
+
+function overviewBullets(leg){
+  const parts = [];
+  leg.steps.forEach(s=>{
+    if(s.travel_mode === "WALKING"){
+      parts.push(`<span class="bul walk">🚶 ${s.duration.text.replace(" mins"," m").replace(" min"," m")}</span>`);
+    }else if(s.travel_mode === "TRANSIT"){
+      parts.push(modeBullet(s.transit.line));
+    }
+  });
+  return parts.map((p,i)=> p + (i<parts.length-1 ? `<span class="arrow">→</span>` : "")).join("");
+}
+
+function modeBullet(line){
+  const v = (line.vehicle && line.vehicle.type) || "";
+  const label = line.short_name || line.name || "";
+  const bg = line.color || (v==="BUS" ? "#1f6fb2" : "#333");
+  const fg = line.text_color || "#fff";
+  return `<span class="bul" style="background:${bg};color:${fg}">${escapeHtml(label)}</span>`;
+}
+
+function buildDetail(leg){
+  const wrap = document.createElement("div");
+
+  // summary row
+  const sum = document.createElement("div");
+  sum.className = "summary";
+  sum.innerHTML = `
+    <div><div class="lbl">Total</div><div class="big">${leg.duration.text}</div></div>
+    <div style="text-align:center"><div class="lbl">Walking</div><div class="big">${walkTotal(leg)}</div></div>
+    <div style="text-align:right"><div class="lbl">Fare</div><div class="big" style="color:var(--green)">${fareLabel(leg)}</div></div>`;
+  wrap.appendChild(sum);
+
+  // steps
+  const steps = document.createElement("div");
+  steps.className = "steps";
+  leg.steps.forEach((s, i)=>{
+    const next = leg.steps[i+1];
+    if(s.travel_mode === "WALKING"){
+      let toWhere = "your destination";
+      if(next && next.travel_mode==="TRANSIT") toWhere = next.transit.departure_stop.name + " station";
+      steps.appendChild(stepRow(
+        `<span class="bul walk">🚶</span>`,
+        `Walk ${s.duration.text}`,
+        `${s.distance ? s.distance.text+" · " : ""}to <span class="stopword">${escapeHtml(toWhere)}</span>`
+      ));
+    }else if(s.travel_mode === "TRANSIT"){
+      const t = s.transit;
+      const dir = directionTag(s);
+      const stops = t.num_stops;
+      const isSub = (t.line.vehicle && t.line.vehicle.type) === "SUBWAY";
+      const vehWord = isSub ? "train" : ((t.line.vehicle && t.line.vehicle.name) || "vehicle").toLowerCase();
+      steps.appendChild(stepRow(
+        modeBullet(t.line),
+        `Board the ${escapeHtml(t.line.short_name||t.line.name)} ${escapeHtml(vehWord)} toward <span class="stopword">${escapeHtml(t.headsign || t.arrival_stop.name)}</span>`,
+        `Get on at <span class="stopword">${escapeHtml(t.departure_stop.name)}</span> · ride ${stops} stop${stops===1?"":"s"} · get off at <span class="stopword">${escapeHtml(t.arrival_stop.name)}</span>`
+        + (dir ? `<br><span class="dirtag">${dir}</span>` : "")
+      ));
+    }
+  });
+  wrap.appendChild(steps);
+
+  // arrive
+  const last = leg.steps[leg.steps.length-1];
+  if(last && last.travel_mode==="WALKING"){
+    // already covered by the walk row pointing to destination
+  }
+  const arrive = document.createElement("div");
+  arrive.className = "step";
+  arrive.innerHTML = `<div class="ic"><span class="dot to" style="width:13px;height:13px"></span></div>
+    <div class="body"><div class="ttl">Arrive at ${escapeHtml(destination.name)}</div></div>`;
+  wrap.appendChild(arrive);
+
+  // fare detail
+  const fn = document.createElement("div");
+  fn.className = "fareNote";
+  fn.innerHTML = fareNote(leg);
+  wrap.appendChild(fn);
+
+  return wrap;
+}
+
+function stepRow(icon, title, sub){
+  const d = document.createElement("div");
+  d.className="step";
+  d.innerHTML = `<div class="ic">${icon}</div><div class="body"><div class="ttl">${title}</div><div class="sub">${sub}</div></div>`;
+  return d;
+}
+
+/* Uptown/Downtown (or E/W) hint from stop coordinates — the real "which platform" cue */
+function directionTag(s){
+  try{
+    const dep = s.transit.departure_stop.location, arr = s.transit.arrival_stop.location;
+    const dLat = arr.lat() - dep.lat(), dLng = arr.lng() - dep.lng();
+    if(Math.abs(dLat) >= Math.abs(dLng)){
+      return dLat >= 0 ? "↑ Uptown / Northbound platform" : "↓ Downtown / Southbound platform";
+    }else{
+      return dLng >= 0 ? "→ Eastbound platform" : "← Westbound platform";
+    }
+  }catch(e){ return ""; }
+}
+
+/* ---------- fares (MTA 2026) ---------- */
+function classifyTransit(leg){
+  let subwayOrBus=false, commuter=false;
+  leg.steps.forEach(s=>{
+    if(s.travel_mode!=="TRANSIT") return;
+    const v = (s.transit.line.vehicle && s.transit.line.vehicle.type) || "";
+    const nm = ((s.transit.line.name||"")+(s.transit.line.agencies?JSON.stringify(s.transit.line.agencies):"")).toLowerCase();
+    if(v==="HEAVY_RAIL" && /(lirr|long island|metro-?north|railroad|nj ?transit|path)/.test(nm)) commuter=true;
+    else if(v==="SUBWAY"||v==="BUS"||v==="TRAM"||v==="HEAVY_RAIL") subwayOrBus=true;
+  });
+  return { subwayOrBus, commuter };
+}
+function fareLabel(leg){
+  const c = classifyTransit(leg);
+  if(c.commuter) return "fare varies";
+  if(c.subwayOrBus) return "$"+FARE_BASE.toFixed(2);
+  return "free";
+}
+function fareNote(leg){
+  const c = classifyTransit(leg);
+  if(c.commuter) return "This route uses a commuter rail / PATH line — fares are distance-based and separate from the subway. Check the MTA, NJ Transit, or PATH app for the exact price.";
+  if(c.subwayOrBus) return `One <b>$${FARE_BASE.toFixed(2)}</b> OMNY tap covers this trip — transfers between subway and local bus are free within 2 hours. After 12 paid rides in 7 days you ride free (weekly cap $${WEEKLY_CAP}).`;
+  return "Walking only — no fare.";
+}
+
+/* ---------- small helpers ---------- */
+function walkTotal(leg){
+  let secs=0; leg.steps.forEach(s=>{ if(s.travel_mode==="WALKING" && s.duration) secs+=s.duration.value; });
+  return Math.round(secs/60)+" min";
+}
+function clearResults(){ document.getElementById("results").innerHTML=""; document.getElementById("bootHint").style.display="none"; if(directionsRenderer){ try{ directionsRenderer.setDirections({routes:[]}); }catch(e){} } }
+function showMsg(kind, html){ const r=document.getElementById("results"); const d=document.createElement("div"); d.className="msg "+kind; d.innerHTML=html; r.appendChild(d); }
+function setBusy(b){ const g=document.getElementById("goBtn"); g.disabled=b; g.innerHTML = b ? `<span class="spinner"></span>` : "Find the fastest subway"; }
+function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+
+/* ---------- wire up UI ---------- */
+document.getElementById("goBtn").addEventListener("click", onGo);
+document.getElementById("toInput").addEventListener("keydown", e=>{ if(e.key==="Enter"){ e.preventDefault(); onGo(); } });
+document.getElementById("toInput").addEventListener("input", e=>{
+  document.getElementById("clearTo").style.display = e.target.value ? "inline" : "none";
+});
+document.getElementById("clearTo").addEventListener("click", ()=>{
+  document.getElementById("toInput").value=""; destination=null;
+  document.getElementById("clearTo").style.display="none"; clearResults();
+  document.getElementById("bootHint").style.display="block";
+});
+document.getElementById("changeFrom").addEventListener("click", changeOrigin);
+document.getElementById("toField").addEventListener("click", ()=>document.getElementById("toInput").focus());
+document.getElementById("toInput").addEventListener("focus", ()=>document.getElementById("toField").classList.add("focus"));
+document.getElementById("toInput").addEventListener("blur", ()=>document.getElementById("toField").classList.remove("focus"));
+document.querySelectorAll("#prefSeg button").forEach(b=>{
+  b.addEventListener("click", ()=>{
+    document.querySelectorAll("#prefSeg button").forEach(x=>x.classList.remove("on"));
+    b.classList.add("on"); routePref=b.dataset.pref;
+    if(destination) computeRoute();
+  });
+});
+
+/* muted map style */
+const MAP_STYLE = [
+  {elementType:"geometry",stylers:[{color:"#f3f4f6"}]},
+  {elementType:"labels.text.fill",stylers:[{color:"#7a8694"}]},
+  {elementType:"labels.text.stroke",stylers:[{color:"#ffffff"}]},
+  {featureType:"poi",stylers:[{visibility:"off"}]},
+  {featureType:"transit.station",elementType:"labels.icon",stylers:[{visibility:"on"}]},
+  {featureType:"road",elementType:"geometry",stylers:[{color:"#ffffff"}]},
+  {featureType:"road.arterial",elementType:"geometry",stylers:[{color:"#f0f1f4"}]},
+  {featureType:"road.highway",elementType:"geometry",stylers:[{color:"#e6e8ec"}]},
+  {featureType:"water",elementType:"geometry",stylers:[{color:"#cfe3f2"}]},
+  {featureType:"landscape",elementType:"geometry",stylers:[{color:"#f6f7f9"}]}
+];
+
+/* register service worker (installability + fast launch) */
+if("serviceWorker" in navigator){
+  window.addEventListener("load", ()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
+}
+
+/* go */
+init();
+</script>
+</body>
+</html>
